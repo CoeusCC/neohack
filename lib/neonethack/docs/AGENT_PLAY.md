@@ -57,6 +57,13 @@ cause in `scene.end`. Its input was still accepted: retain the outcome and exact
 receipt; do not retry it. Further gameplay rejects without input. Postmortem
 observation, receipt reads and session cleanup remain available.
 
+Recoverable pre-input rejections (such as an occupied step target or a stale
+view, where `outcome.submission` is `"rejected"` and `error.retry` is
+`"afterStateChange"`) keep `isError: false`, but the frame still carries
+`error` and `control.gate` (`staleView` and `staleRevision` report gate
+`"unavailable"`), so agents must read `error`, `outcome.submission` and
+`control.gate` rather than `isError` alone.
+
 ```js
 session({action: "create", role: "valkyrie"})
 travel({sessionId, viewId, mode: "step", target: {direction: "east"}})

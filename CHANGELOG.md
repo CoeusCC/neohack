@@ -7,6 +7,10 @@ Player-facing updates to [neohack.dev](https://neohack.dev).
 
 ## Unreleased
 
+- MCP `isError` is no longer set for a rejected step that submitted no input and has `error.retry: "afterStateChange"`
+  (for example stepping onto a displayed creature, or a stale view). Structured `error` and
+  `outcome.submission: "rejected"` are unchanged; clients should still check `error` and `control.gate`.
+
 - MCP replies include fresh messages, current state and automatic free nearby/navigation
   context. Navigation explains witnessed stop causes, exploration considers C-approved
   diagonal probes, and invalid targets return actionable errors without submitting input.
