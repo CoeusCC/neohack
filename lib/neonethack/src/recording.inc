@@ -131,18 +131,39 @@ request_log_check(game_t *g)
     long long count = 0;
     int fd, r;
     FILE *f;
+    req_entry_t *e;
+    if (g->recording_gap)
+        return record_error(g, "A request line was not durably appended; input-only history is incomplete until a human decides");
     if (snprintf(path, sizeof path, "%s/requests.jsonl", g->dir) >= (int) sizeof path)
         return record_error(g, "Recording path exceeds limit");
+    for (e = g->requests; e; e = e->next) e->logged = 0;
     fd = record_regular(path, O_RDONLY);
     f = fd >= 0 ? fdopen(fd, "r") : NULL;
     if (!f) { if (fd >= 0) close(fd); return record_error(g, "Request log is missing or not a regular file; input-only history cannot be verified"); }
     if (fstat(fd, &before)) { fclose(f); return record_error(g, "Request log cannot be inspected"); }
     while ((r = record_line(f, &line, &length)) == 1) {
         if (!mj_valid(line) || ++count > RECORD_MAX_FRAMES) { free(line); fclose(f); return record_error(g, "Corrupt request log; no bytes were changed"); }
+        {
+            mj_val tool, id;
+            char *rid = mj_find(line, "tool", &tool) && record_is(tool, "act") && mj_find(line, "requestId", &id) ? mj_str(id) : NULL;
+            req_entry_t *seen = rid ? req_lookup(g, rid) : NULL;
+            if (seen) {
+                mj_Buf b;
+                char *key;
+                mj_init(&b); args_key_of(line, &b);
+                key = b.ok ? mj_take(&b) : NULL;
+                mj_free(&b);
+                if (key && !strcmp(key, seen->args_key)) seen->logged = 1;
+                free(key);
+            }
+            free(rid);
+        }
         free(line); line = NULL;
     }
     if (r < 0 || fstat(fd, &after) || !record_same(&before, &after)) { fclose(f); return record_error(g, "Incomplete or changing request log; preserve it for explicit salvage"); }
     fclose(f);
+    for (e = g->requests; e; e = e->next)
+        if (!e->logged) return record_error(g, "A seen request has no exact line in the request log; no new deed was sent");
     if (count < g->frame_count || count > g->frame_count + 1)
         return record_error(g, "Request log disagrees with the committed frame count; no new deed was sent");
     g->frame_count = count;
@@ -270,7 +291,7 @@ record_frame(game_t *g, const char *request, const char *response)
         int fd, ok = 0;
         if (g->lease_fd >= 0 && !strchr(request, '\n') &&
             snprintf(path, sizeof path, "%s/requests.jsonl", g->dir) < (int) sizeof path &&
-            (fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) >= 0) {
+            (fd = record_regular(path, O_WRONLY | O_APPEND | O_CREAT)) >= 0) {
             f = fdopen(fd, "a");
             if (f) {
                 ok = fputs(request, f) >= 0 && fputc('\n', f) != EOF && fflush(f) == 0 && fsync(fileno(f)) == 0;
@@ -285,7 +306,7 @@ record_frame(game_t *g, const char *request, const char *response)
             if (entry && entry->result && !strcmp(entry->result, response)) entry->checkpointed = 1;
             free(rid);
         }
-        g->frame_count++; g->recording_gap = 0;
+        g->frame_count++;
         return sidecar_save(g);
     }
     char data[PATH_MAX], index[PATH_MAX], meta[PATH_MAX], temp[PATH_MAX];

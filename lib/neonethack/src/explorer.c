@@ -274,6 +274,7 @@ typedef struct req_entry {
     char *args_key;
     char *result;           /* stored response envelope */
     int checkpointed;       /* exact result is durable in perceptions.jsonl */
+    int logged;             /* input-only resume: its request line was found */
     struct req_entry *next;
 } req_entry_t;
 
@@ -396,6 +397,7 @@ static char *req_saved_result(game_t *g, req_entry_t *e);
 static int record_frame(game_t *g, const char *request, const char *response);
 static int record_prepare(game_t *g, int before_input);
 static int request_log_check(game_t *g);
+static void args_key_of(const char *args, mj_Buf *b);
 static int record_regular(const char *path, int flags);
 static int record_same(const struct stat *a, const struct stat *b);
 static int record_dir_sync(game_t *g);
@@ -5897,7 +5899,7 @@ run_new_game(nhx_t *x, const char *args, const char *req_id)
         }
     }
     g->input_only = input_only;
-    if (record_prepare(g, 1)) { free(name); return fail_envelope(id, req_id, "recordingUnavailable", g->recording_error); }
+    if (record_prepare(g, 1)) { g->input_only = 0; free(name); return fail_envelope(id, req_id, "recordingUnavailable", g->recording_error); }
     /* fresh world: reset semantic state and history */
     if (g->eng) {
         nh_session_close(g->eng);
@@ -7134,12 +7136,25 @@ emit_end(game_t *g, mj_Buf *b)
 #include "replay_safety.inc"
 #include "request_validation.inc"
 
+static void
+boundary_commit(game_t *g, const char *out, const char *tool, int retry, int storage_blocked)
+{
+    mj_val v, outcome, status;
+    if (!g || !out || !tool || retry || storage_blocked || g->lease_fd < 0 ||
+        (strcmp(tool, "act") && strcmp(tool, "new_game") && strcmp(tool, "resume")) ||
+        g->sidecar_error[0] || g->input_error[0] || g->recovery_required) return;
+    if (!mj_find(out, "observation", &v) || !mj_find(out, "outcome", &outcome) || !mj_find(outcome.p, "status", &status)) return;
+    if (record_is(status, "unknown")) { g->boundary_complete = 0; g->recovery_required = 1; }
+    else { g->boundary_complete = 1; g->sidecar_input_bytes = g->input_bytes; }
+    sidecar_save(g);
+}
+
 char *
 nhx_call(nhx_t *x, const char *request_json)
 {
     mj_val v;
     char *tool = NULL, *sid = NULL, *rid = NULL, *out;
-    int retry = 0, was_ended, storage_blocked = 0;
+    int retry = 0, was_ended, storage_blocked = 0, lean;
     game_t *g;
     if (!x || !request_json) return NULL;
     if (!mj_valid(request_json)) return fail_envelope("", NULL, "invalidJson", "request must be a complete JSON object");
@@ -7193,16 +7208,10 @@ nhx_call(nhx_t *x, const char *request_json)
             (record_is(code, "recordingUnavailable") || record_is(code, "metadataUnavailable") ||
              record_is(code, "inputHistoryError") || record_is(code, "recoveryRequired")));
     }
-    if (g && out && tool && !retry && !storage_blocked && g->lease_fd >= 0 &&
-        (!strcmp(tool, "act") || !strcmp(tool, "new_game") || !strcmp(tool, "resume")) &&
-        !g->sidecar_error[0] && !g->input_error[0] && !g->recovery_required) {
-        mj_val outcome, status;
-        if (mj_find(out, "observation", &v) && mj_find(out, "outcome", &outcome) && mj_find(outcome.p, "status", &status)) {
-            if (record_is(status, "unknown")) { g->boundary_complete = 0; g->recovery_required = 1; }
-            else { g->boundary_complete = 1; g->sidecar_input_bytes = g->input_bytes; }
-            sidecar_save(g);
-        }
-    }
+    /* Input-only sessions append the request line before the boundary is
+     * declared complete, so a crash never leaves input without its line. */
+    lean = g && g->input_only;
+    if (!lean) boundary_commit(g, out, tool, retry, storage_blocked);
     if (out && tool && !retry && !storage_blocked &&
         (!strcmp(tool, "new_game") || !strcmp(tool, "act") ||
          !strcmp(tool, "resume") || !strcmp(tool, "end_session") ||
@@ -7217,6 +7226,7 @@ nhx_call(nhx_t *x, const char *request_json)
             fprintf(stderr, "recording failed for %s: %s\n", id, strerror(errno));
         free(id);
     }
+    if (lean) boundary_commit(g, out, tool, retry, storage_blocked);
     /* End/failure releases ownership only after the last checkpoint and
      * sidecar are committed, so a new owner cannot race the old recorder. */
     if (g && g->ended && g->eng) {

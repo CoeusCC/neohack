@@ -357,7 +357,15 @@ each gameplay request, resume, close and a terminal read), without responses.
 `meta.json` gains `"inputOnly": true` and line 1 of `input.log.jsonl` gains
 `"recording":"input-only"`. Resume takes the mode only from those two records,
 refuses a mismatch, and requires `requests.jsonl` to be complete LF-terminated
-JSON lines no shorter than the committed frame count. A build without this mode
+JSON lines. The request line is appended and fsync'd before the boundary is
+declared complete, so the log may be exactly one line ahead of
+`meta.json`'s `frameCount`; resume accepts that and adopts the log's count as
+`frameCount`. Fewer lines than `frameCount`, or more than one extra, refuses
+resume with `recordingUnavailable`. `resume` and `get_state` lines carry no
+input: they only mark a frame. Resume also refuses when a `requestId` in
+`requests.seen.jsonl` has no matching exact `act` line, or when `meta.json`
+records `recordingGap` (a failed append, which is never cleared in this mode),
+and `requests.jsonl` must be a regular file. A build without this mode
 refuses to resume such a session.
 
 Guarantees lost: no stored perception frames or observation archive, no run
