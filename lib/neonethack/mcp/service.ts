@@ -3,7 +3,6 @@ import type {Transport} from '../typescript/client.js';
 import {SceneProjector,type SceneFrame} from './scene.js';
 export {tools,instructions};
 export {readOnlyTools} from './agent-data.js';
-// A rejected, recoverable pre-input refusal is a normal result, not a failed call.
 const isRecoverableRejection=(response:SceneFrame)=>
   response.error?.retry==='afterStateChange'&&response.outcome?.submission==='rejected';
 /** The ONLY MCP tool execution boundary, shared by document registration,

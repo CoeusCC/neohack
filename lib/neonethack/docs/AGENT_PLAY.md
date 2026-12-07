@@ -62,7 +62,12 @@ view, where `outcome.submission` is `"rejected"` and `error.retry` is
 `"afterStateChange"`) keep `isError: false`, but the frame still carries
 `error` and `control.gate` (`staleView` and `staleRevision` report gate
 `"unavailable"`), so agents must read `error`, `outcome.submission` and
-`control.gate` rather than `isError` alone.
+`control.gate` rather than `isError` alone. An `occupied` rejection keeps the
+live gate (usually `"ready"`) and current `basis.viewId` with `error.target`
+and `error.occupant`, so the agent can act at once with an explicit interaction
+such as `attack`, `chat` or another step. Only rejections raised before the
+request reaches the engine are covered; an engine-reported `staleRevision`
+still reports `isError: true`.
 
 ```js
 session({action: "create", role: "valkyrie"})
