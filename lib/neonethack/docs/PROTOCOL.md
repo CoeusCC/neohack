@@ -342,6 +342,31 @@ WASM memory with no durability, and explicitly requested IndexedDB transactions
 with origin Web Lock ownership. WASM resume requires the same package identity.
 See [WASM guarantees and tests](WASM.md).
 
+### Input-only recording (native, opt-in)
+
+`session.create` accepts `recording: "journal" | "input-only"`. Omitted means
+`"journal"`: every file written is unchanged. `"input-only"` is native-only and
+fixed at creation; the browser/WASM runtime and MCP reject it
+(`recordingModeUnsupported`; the MCP vocabulary does not offer it).
+
+An input-only session keeps `input.log.jsonl`, `rng.jsonl`, `requests.seen.jsonl`,
+`.lease` and `meta.json` as usual. It writes no `perceptions.jsonl`,
+`perceptions.index.jsonl` or `run.json`, and adds an fsync'd, append-only
+`requests.jsonl`: the exact request line for every committed frame (creation,
+each gameplay request, resume, close and a terminal read), without responses.
+`meta.json` gains `"inputOnly": true` and line 1 of `input.log.jsonl` gains
+`"recording":"input-only"`. Resume takes the mode only from those two records,
+refuses a mismatch, and requires `requests.jsonl` to be complete LF-terminated
+JSON lines no shorter than the committed frame count. A build without this mode
+refuses to resume such a session.
+
+Guarantees lost: no stored perception frames or observation archive, no run
+summary, and no durable receipts. `session.receipt` returns `receiptUnavailable`,
+and a duplicate `requestId` after a restart returns `incompleteRequest` without
+sending input; only the running process answers a retry from memory. Replaying
+`requests.jsonl` in order into a new session with the same identity regenerates
+the original input and RNG logs and responses; it is not a receipt.
+
 ## Limits and framing
 
 Native CLI: one UTF-8 JSON request per LF-terminated line, one JSON response per

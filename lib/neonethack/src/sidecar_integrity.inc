@@ -49,9 +49,9 @@ pending_signature(game_t *g, char out[32])
 static const char *
 sidecar_validate(game_t *g, const char *text)
 {
-    static const char *const fields[] = { "format", "version", "sessionId", "inputBytes", "boundaryComplete", "rngIntegrityVersion", "receiptChain", "receiptPending", "revision", "frameCount", "recordingGap", "recordingOnly", "inventoryRev", "nextDecision", "nextRef", "requests", "operation", NULL };
+    static const char *const fields[] = { "format", "version", "sessionId", "inputBytes", "boundaryComplete", "rngIntegrityVersion", "receiptChain", "receiptPending", "revision", "frameCount", "recordingGap", "recordingOnly", "inputOnly", "inventoryRev", "nextDecision", "nextRef", "requests", "operation", NULL };
     static const char *const numeric[] = { "revision", "inventoryRev", "nextDecision", "nextRef", NULL };
-    static const char *const boolean[] = { "recordingOnly", "recordingGap", "boundaryComplete", NULL };
+    static const char *const boolean[] = { "recordingOnly", "inputOnly", "recordingGap", "boundaryComplete", NULL };
     mj_val v, item;
     size_t i, count = 0;
     char *ids[64] = { 0 };

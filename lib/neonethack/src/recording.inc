@@ -120,6 +120,36 @@ static void receipt_chain_step(char chain[65],const char *line,size_t length,int
     nh_sha_update(&state,chain,64);nh_sha_update(&state,size,sizeof size);
     nh_sha_update(&state,line,length);if(append_newline)nh_sha_update(&state,"\n",1);nh_sha_final(&state,chain);
 }
+/* Input-only sessions keep requests.jsonl instead of the checkpoint journal:
+ * complete LF-terminated request lines, never fewer than committed frames. */
+static int
+request_log_check(game_t *g)
+{
+    char path[PATH_MAX], *line = NULL;
+    struct stat before, after;
+    size_t length;
+    long long count = 0;
+    int fd, r;
+    FILE *f;
+    if (snprintf(path, sizeof path, "%s/requests.jsonl", g->dir) >= (int) sizeof path)
+        return record_error(g, "Recording path exceeds limit");
+    fd = record_regular(path, O_RDONLY);
+    f = fd >= 0 ? fdopen(fd, "r") : NULL;
+    if (!f) { if (fd >= 0) close(fd); return record_error(g, "Request log is missing or not a regular file; input-only history cannot be verified"); }
+    if (fstat(fd, &before)) { fclose(f); return record_error(g, "Request log cannot be inspected"); }
+    while ((r = record_line(f, &line, &length)) == 1) {
+        if (!mj_valid(line) || ++count > RECORD_MAX_FRAMES) { free(line); fclose(f); return record_error(g, "Corrupt request log; no bytes were changed"); }
+        free(line); line = NULL;
+    }
+    if (r < 0 || fstat(fd, &after) || !record_same(&before, &after)) { fclose(f); return record_error(g, "Incomplete or changing request log; preserve it for explicit salvage"); }
+    fclose(f);
+    if (count < g->frame_count || count > g->frame_count + 1)
+        return record_error(g, "Request log disagrees with the committed frame count; no new deed was sent");
+    g->frame_count = count;
+    g->recording_ready = 1;
+    return 0;
+}
+
 static int
 record_prepare(game_t *g, int before_input)
 {
@@ -128,6 +158,11 @@ record_prepare(game_t *g, int before_input)
      * Its input log replaces observation archives, not input/receipt guards. */
     if (nnh_protocol_journal()) {g->recording_ready=1;return 0;}
 #endif
+    if (g->input_only) {
+        if (g->lease_fd < 0) return record_error(g, "Recording requires exclusive ownership");
+        g->recording_ready = 1;
+        return 0;
+    }
     char data[PATH_MAX], index[PATH_MAX], meta[PATH_MAX], temp[PATH_MAX], *line = NULL;
     struct stat ds, is, after;
     FILE *in = NULL, *out = NULL;
@@ -228,6 +263,31 @@ record_frame(game_t *g, const char *request, const char *response)
         return sidecar_save(g);
     }
 #endif
+    if (g->input_only) {
+        char path[PATH_MAX];
+        mj_val id;
+        FILE *f = NULL;
+        int fd, ok = 0;
+        if (g->lease_fd >= 0 && !strchr(request, '\n') &&
+            snprintf(path, sizeof path, "%s/requests.jsonl", g->dir) < (int) sizeof path &&
+            (fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) >= 0) {
+            f = fdopen(fd, "a");
+            if (f) {
+                ok = fputs(request, f) >= 0 && fputc('\n', f) != EOF && fflush(f) == 0 && fsync(fileno(f)) == 0;
+                if (fclose(f)) ok = 0;
+            } else close(fd);
+            if (ok && !g->frame_count && record_dir_sync(g)) ok = 0;
+        }
+        if (!ok) { g->recording_gap = 1; sidecar_save(g); return record_error(g, "request log not durably appended"); }
+        if (mj_find(request, "requestId", &id)) {
+            char *rid = mj_str(id);
+            req_entry_t *entry = rid ? req_lookup(g, rid) : NULL;
+            if (entry && entry->result && !strcmp(entry->result, response)) entry->checkpointed = 1;
+            free(rid);
+        }
+        g->frame_count++; g->recording_gap = 0;
+        return sidecar_save(g);
+    }
     char data[PATH_MAX], index[PATH_MAX], meta[PATH_MAX], temp[PATH_MAX];
     FILE *f = NULL;
     mj_Buf b;

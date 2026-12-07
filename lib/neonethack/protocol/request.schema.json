@@ -185,6 +185,14 @@
                 "leaveKnownCursed"
               ],
               "additionalProperties": false
+            },
+            "recording": {
+              "type": "string",
+              "enum": [
+                "journal",
+                "input-only"
+              ],
+              "description": "Native only; browser/WASM and MCP reject input-only. \"journal\" (default) keeps the checkpoint journal and exact receipts. \"input-only\" keeps the input and RNG logs plus an exact request log (requests.jsonl): no perception journal or run summary, no stored receipts, and duplicate retries after a restart fail closed. Fixed at creation."
             }
           },
           "required": [],

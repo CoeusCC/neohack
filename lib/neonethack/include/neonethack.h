@@ -46,6 +46,7 @@ typedef struct {
     int64_t seed;
     const nnh_automatic_pickup *automatic_pickup; /* NULL: off, gold + arrow filters */
     const char *harness_name, *model_name; /* optional caller attribution, no world effect */
+    const char *recording; /* NULL or "journal": checkpoint journal; "input-only": native-only request log, no receipts */
 } nnh_identity;
 
 typedef enum {

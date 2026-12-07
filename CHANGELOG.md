@@ -7,6 +7,11 @@ Player-facing updates to [neohack.dev](https://neohack.dev).
 
 ## Unreleased
 
+- Native `session.create` accepts `recording: "input-only"`, an opt-in mode that
+  records inputs, RNG and an exact request log instead of the per-request
+  perception journal. Default journal sessions are unchanged; browser and MCP
+  runs reject the mode, and input-only runs have no stored receipts.
+
 - MCP replies include fresh messages, current state and automatic free nearby/navigation
   context. Navigation explains witnessed stop causes, exploration considers C-approved
   diagonal probes, and invalid targets return actionable errors without submitting input.

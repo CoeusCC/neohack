@@ -321,6 +321,7 @@ typedef struct game {
     int perception_fresh;      /* snapshot received after the latest engine input */
     int replaying;          /* resume lockstep: suspend live auto-answers */
     int recording_only;
+    int input_only;
     char reconstruction_source[65];
     char reconstruction_input_hash[32];
     char reconstruction_engine_hash[32];
@@ -394,6 +395,7 @@ static void req_restore_seen(game_t *g);
 static char *req_saved_result(game_t *g, req_entry_t *e);
 static int record_frame(game_t *g, const char *request, const char *response);
 static int record_prepare(game_t *g, int before_input);
+static int request_log_check(game_t *g);
 static int record_regular(const char *path, int flags);
 static int record_same(const struct stat *a, const struct stat *b);
 static int record_dir_sync(game_t *g);
@@ -652,6 +654,7 @@ sidecar_save(game_t *g)
     mj_key(&b, "frameCount"); mj_intv(&b, g->frame_count);
     mj_key(&b, "recordingGap"); mj_boolv(&b, g->recording_gap);
     mj_key(&b, "recordingOnly"); mj_boolv(&b, g->recording_only);
+    if (g->input_only) { mj_key(&b, "inputOnly"); mj_boolv(&b, 1); }
     mj_key(&b, "inventoryRev"); mj_intv(&b, g->inventory_rev);
     mj_key(&b, "nextDecision"); mj_intv(&b, g->next_decision);
     mj_key(&b, "nextRef"); mj_intv(&b, g->next_ref);
@@ -798,6 +801,10 @@ sidecar_load(game_t *g)
     if (mj_find(text, "recordingOnly", &v)) {
         int flag = 0;
         if (mj_bool(v, &flag)) g->recording_only = flag;
+    }
+    if (mj_find(text, "inputOnly", &v)) {
+        int flag = 0;
+        if (mj_bool(v, &flag)) g->input_only = flag;
     }
     if (mj_find(text, "inventoryRev", &v)) {
         long long n;
@@ -990,6 +997,7 @@ semantic_reload(game_t *g)
     g->next_decision = g->next_ref = 1;
     g->inventory_rev = -1;
     g->recording_only = 0;
+    g->input_only = 0;
     g->have_operation = 0;
     memset(&g->operation, 0, sizeof g->operation);
     g->operation.floor_index = g->operation.dir_code = -1;
@@ -1050,6 +1058,7 @@ req_restore_seen(game_t *g)
         return;
     }
     if (errno != ENOENT) { g->request_index_corrupt = 1; return; }
+    if (g->input_only) return;
     /* Upgrade pre-index runs by learning ids from their existing public
      * receipts. No engine is executed and the archive is never rewritten. */
     if (snprintf(path, sizeof path, "%s/perceptions.jsonl", g->dir) >= (int) sizeof path) return;
@@ -1142,6 +1151,7 @@ req_saved_result(game_t *g, req_entry_t *e)
     int gap, fd;
     FILE *f;
     if (e->result) return strdup(e->result);
+    if (g->input_only) return NULL;
 #ifdef __EMSCRIPTEN__
     if (nnh_protocol_journal()) return nnh_protocol_receipt(g->id, e->rid);
 #endif
@@ -5799,11 +5809,17 @@ run_new_game(nhx_t *x, const char *args, const char *req_id)
     char *name = NULL;
     mj_Buf pb;
     char line[1024];
-    int r;
+    int r, input_only = 0;
     long long ev_from;
 #ifdef __EMSCRIPTEN__
     if (nnh_recorded_epoch() >= 0) runtime_epoch = (long long) nnh_recorded_epoch();
 #endif
+    if (mj_find(args, "recording", &v)) {
+        input_only = record_is(v, "input-only");
+#ifdef __EMSCRIPTEN__
+        if (input_only) return fail_envelope("", req_id, "recordingModeUnsupported", "input-only recording is native-only; the browser/WASM runtime always keeps its journal");
+#endif
+    }
     if (mj_find(args, "sessionId", &v) && (s = mj_str(v)) != NULL) {
         if (!valid_id(s)) {
             free(s);
@@ -5869,13 +5885,18 @@ run_new_game(nhx_t *x, const char *args, const char *req_id)
         }
     }
     {
+        static const char *const archives[] = { "perceptions.jsonl", "requests.jsonl", NULL };
         char archive[PATH_MAX]; struct stat st;
-        snprintf(archive, sizeof archive, "%s/perceptions.jsonl", g->dir);
-        if (!lstat(archive, &st)) {
-            free(name);
-            return fail_envelope(id, req_id, "sessionExists", "a checkpoint journal already exists; never replace it with a new game");
+        size_t k;
+        for (k = 0; archives[k]; k++) {
+            snprintf(archive, sizeof archive, "%s/%s", g->dir, archives[k]);
+            if (!lstat(archive, &st)) {
+                free(name);
+                return fail_envelope(id, req_id, "sessionExists", "a checkpoint journal already exists; never replace it with a new game");
+            }
         }
     }
+    g->input_only = input_only;
     if (record_prepare(g, 1)) { free(name); return fail_envelope(id, req_id, "recordingUnavailable", g->recording_error); }
     /* fresh world: reset semantic state and history */
     if (g->eng) {
@@ -5924,8 +5945,8 @@ run_new_game(nhx_t *x, const char *args, const char *req_id)
         return fail_envelope(id, req_id, "engineError", "cannot start engine");
     }
     snprintf(line, sizeof line,
-             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"0.1\",\"runtimeProfile\":1,\"rngIntegrityVersion\":2,\"calendarEpoch\":%lld}}",
-             g->runtime_epoch);
+             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"0.1\",\"runtimeProfile\":1,\"rngIntegrityVersion\":2,\"calendarEpoch\":%lld%s}}",
+             g->runtime_epoch, input_only ? ",\"recording\":\"input-only\"" : "");
     if (send_engine(g, line) < 0 || runtime_ack(g)) {
         free(name);
         nh_session_abort(g->eng); g->eng = NULL;
@@ -6265,7 +6286,16 @@ run_resume(nhx_t *x, game_t *g, const char *req_id)
             return fail_envelope(g->id,req_id,"replayIntegrityError","RNG verification version disagrees with the creation journal");
         }
     }
-    if (record_prepare(g, 1)) {
+    {
+        mj_val params, mode;
+        int logged = mj_find(log[0], "params", &params) && mj_find(params.p, "recording", &mode) && record_is(mode, "input-only");
+        if (logged != g->input_only) {
+            for (i = 0; i < nlog; i++) free(log[i]);
+            free(log);
+            return fail_envelope(g->id, req_id, "replayIntegrityError", "recording mode disagrees with the creation journal");
+        }
+    }
+    if (record_prepare(g, 1) || (g->input_only && request_log_check(g))) {
         for (i = 0; i < nlog; i++) free(log[i]);
         free(log);
         return fail_envelope(g->id, req_id, "recordingUnavailable", g->recording_error);
@@ -7141,6 +7171,10 @@ nhx_call(nhx_t *x, const char *request_json)
     }
     if (tool && !strcmp(tool, "receipt")) {
         req_entry_t *entry = g && rid ? req_lookup(g, rid) : NULL;
+        if (g && g->input_only) {
+            out = fail_envelope(sid ? sid : "", rid, "receiptUnavailable", "receipts are unavailable in input-only recording mode; observe the resumed world and do not resend the request");
+            free(tool); free(sid); free(rid); return out;
+        }
         out = g && !g->request_index_corrupt && entry ? req_saved_result(g, entry) : NULL;
         if (!out) out = fail_envelope(sid ? sid : "", rid, "receiptUnavailable", "no verified receipt is available; missing receipt is uncertainty, not permission to execute again");
         free(tool); free(sid); free(rid); return out;

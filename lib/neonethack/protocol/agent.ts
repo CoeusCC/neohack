@@ -37,6 +37,7 @@ export const agentOmitted:Record<string,string>={
 const operations=catalog.methods.filter(m=>!['protocol.describe','game.move','game.attack','session.receipt',...Object.keys(agentOmitted)].includes(m.name)).map(m=>{
   const schema=structuredClone(m.schema);
   for(const field of ['requestId','expectedRevision']) {delete schema.properties[field];schema.required=schema.required.filter((k:string)=>k!==field);}
+  if(m.name==='session.create') delete schema.properties.recording;
   if(!m.readOnly&&!['session.create','session.resume','session.close','decision.answer','decision.cancel'].includes(m.name)) {
     schema.properties.viewId=viewId;
     schema.required.push('viewId');

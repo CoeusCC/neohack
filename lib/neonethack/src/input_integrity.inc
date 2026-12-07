@@ -81,7 +81,7 @@ input_validate_range(char **lines, size_t count, size_t start)
 {
     static const char *const header[] = { "jsonrpc", "id", "method", "params", NULL };
     static const char *const reply[] = { "jsonrpc", "id", "result", NULL };
-    static const char *const init[] = { "protocolVersion", "runtimeProfile", "calendarEpoch", "rngIntegrityVersion", NULL };
+    static const char *const init[] = { "protocolVersion", "runtimeProfile", "calendarEpoch", "rngIntegrityVersion", "recording", NULL };
     static const char *const game[] = { "role", "race", "gender", "align", "name", "seed", "automaticPickup", NULL };
     size_t i;
     if (count > INPUT_MAX_LINES || start > INPUT_MAX_LINES - count) return "unsupported input count";
@@ -110,6 +110,8 @@ input_validate_range(char **lines, size_t count, size_t start)
                 if (!compatible) return "unsupported recorded protocol version";
                 if (mj_find(params.p,"rngIntegrityVersion",&v) && !stored_integer(v,1,2))
                     return "unsupported recorded RNG integrity version";
+                if (mj_find(params.p, "recording", &v) && !record_is(v, "input-only"))
+                    return "unsupported recorded recording mode";
                 {
                     mj_val profile, epoch;
                     int have_profile = mj_find(params.p, "runtimeProfile", &profile);
