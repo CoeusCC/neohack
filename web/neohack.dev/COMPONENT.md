@@ -67,12 +67,12 @@ must validate that iframe's origin and source before forwarding messages.
 
 Without a transport, tool discovery returns an empty list. `tools/call` returns
 MCP text content plus the same DecisionFrame v2 in `structuredContent`;
-non-recoverable errors and fatal deaths set `isError: true`, whereas
-recoverable pre-input rejections (`outcome.submission: "rejected"` with
-`error.retry: "afterStateChange"`) keep `isError: false` with
-`error` and `control.gate` still set in the frame.
-The exported `tools` are the shared high agent catalog, including
-v2 output schemas. The component's message bridge and native WebMCP registration
+non-recoverable errors and fatal deaths set `isError: true`, whereas recoverable
+pre-input rejections (`outcome.submission: "rejected"` with `error.retry:
+"afterStateChange"`) keep `isError: false` with `error` and `control.gate` still
+set in the frame. The exported `tools` are the shared high agent catalog,
+including v2 output schemas. The component's message bridge and native WebMCP
+registration
 share one `McpService`, including observed views and pending receipt correlation.
 Use `basis.viewId` on gameplay mutations and exact `decision.id` for answer/cancel;
 see the [agent play guide](../../lib/neonethack/docs/AGENT_PLAY.md).
